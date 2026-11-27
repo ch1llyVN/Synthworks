@@ -38,7 +38,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
 
     fun openEditor(player: Player) {
         if (!plugin.hasAdminPermission(player)) {
-            player.sendMessage("§cYou don't have permission.")
+            plugin.messages.send(player, "§cYou don't have permission.")
             return
         }
         val holder = menu(SynthworksMenuHolder.Type.EDITOR_HOME, 27, "&8Synthworks Editor")
@@ -51,7 +51,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
 
     fun openBlueprint(player: Player, recipe: SynthworksRecipe, hand: org.bukkit.inventory.EquipmentSlot?) {
         if (plugin.blueprintManager.isUnlocked(player, recipe.id)) {
-            player.sendMessage("§eYou have already unlocked this recipe.")
+            plugin.messages.send(player, "§eYou have already unlocked this recipe.")
             return
         }
         try {
@@ -62,11 +62,11 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                     else player.inventory.setItemInMainHand(null)
                 }
                 else held.amount -= 1
-                player.sendMessage("§aRecipe unlocked: §f${recipe.id}")
+                plugin.messages.send(player, "§aRecipe unlocked: §f${recipe.id}")
             }
         } catch (exception: IOException) {
             plugin.logger.severe("Could not save blueprint unlock for ${player.uniqueId}: ${exception.message}")
-            player.sendMessage("§cCould not save your blueprint unlock. Please contact an administrator.")
+            plugin.messages.send(player, "§cCould not save your blueprint unlock. Please contact an administrator.")
         }
     }
 
@@ -88,7 +88,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             val unlocked = !recipe.requiresBlueprint || plugin.blueprintManager.isUnlocked(player, recipe.id)
             output.itemMeta = output.itemMeta.apply {
                 displayName(plugin.itemManager.legacy.deserialize("${if (unlocked) "&a" else "&c"}${recipeDisplayName(recipe)}"))
-                lore(listOf(plugin.itemManager.legacy.deserialize(if (unlocked) "&7Click to synthesize" else "&cRequires a blueprint")))
+                lore(listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate(if (unlocked) "&7Click to synthesize" else "&cRequires a blueprint"))))
             }
             holder.menu.setItem(index, output)
         }
@@ -102,7 +102,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             val icon = plugin.itemManager.create(recipe.resultItemId) ?: ItemStack(Material.PAPER)
             icon.itemMeta = icon.itemMeta.apply {
                 displayName(plugin.itemManager.legacy.deserialize("&b${recipeDisplayName(recipe)}"))
-                lore(listOf(plugin.itemManager.legacy.deserialize("&7Click to synthesize")))
+                lore(listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7Click to synthesize"))))
             }
             holder.menu.setItem(index, icon)
         }
@@ -119,7 +119,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             if (index < requirementSlots.size) {
                 val display = ingredient.clone()
                 display.itemMeta = display.itemMeta.apply {
-                    lore((display.itemMeta.lore() ?: emptyList()) + listOf(plugin.itemManager.legacy.deserialize("&eRequired: ${ingredient.amount}")))
+                    lore((display.itemMeta.lore() ?: emptyList()) + listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&eRequired: ${ingredient.amount}"))))
                 }
                 holder.menu.setItem(requirementSlots[index], display)
             }
@@ -143,7 +143,10 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             unbreakable = existing?.unbreakable ?: false,
             durability = existing?.durability ?: 0,
             maxStackSize = existing?.maxStackSize,
-            attributes = existing?.attributes?.toMutableMap() ?: linkedMapOf()
+            attributes = existing?.attributes?.toMutableMap() ?: linkedMapOf(),
+            weight = existing?.weight ?: 0.0,
+            resourceModel = existing?.resourceModel,
+            equipmentModel = existing?.equipmentModel
         )
         itemDrafts[player.uniqueId] = draft
         if (id != null) {
@@ -157,6 +160,9 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         holder.menu.setItem(14, toggle(Material.IRON_CHESTPLATE, "Unbreakable", draft.unbreakable))
         holder.menu.setItem(15, button(Material.ANVIL, "&eSet durability", "&7Current damage: ${draft.durability}"))
         holder.menu.setItem(16, button(Material.IRON_INGOT, "&eEdit attributes", "&7ATTRIBUTE:amount:operation,...", "&7Use - to clear"))
+        holder.menu.setItem(17, button(Material.ANVIL, "&eSet item weight", "&7${draft.weight} kg per item"))
+        refreshEquipmentButton(holder, draft)
+        holder.menu.setItem(5, button(Material.ITEM_FRAME, "&eSelect custom model", "&7${draft.resourceModel ?: "None"}", "&aClick to choose texture or model"))
         holder.menu.setItem(20, button(Material.NAME_TAG, "&eEdit name", "&7Current name is taken from the template"))
         holder.menu.setItem(22, button(Material.WRITABLE_BOOK, "&eEdit lore", "&7Enter lines separated by |"))
         holder.menu.setItem(24, button(Material.HOPPER, "&eSet max stack size", "&7Current: ${draft.maxStackSize ?: "material default"}"))
@@ -166,6 +172,50 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         player.openInventory(holder.menu)
     }
 
+    private fun openResourceModelMenu(player: Player, parent: SynthworksMenuHolder) {
+        plugin.resourcePackManager.rebuildAndSend()
+        parent.data["openingPicker"] = true
+        val picker = menu(SynthworksMenuHolder.Type.ITEM_MODEL_PICKER, 27, "&8Select item model")
+        picker.data["parent"] = parent
+        picker.data["stage"] = "root"
+        picker.menu.setItem(10, button(Material.CLAY_BALL, "&eTexture", "&7Choose a PNG from resource/textures"))
+        picker.menu.setItem(13, button(Material.WOODEN_SWORD, "&eModel", "&7Choose a JSON from resource/models"))
+        picker.menu.setItem(16, button(Material.RED_STAINED_GLASS_PANE, "&cCancel"))
+        player.openInventory(picker.menu)
+    }
+
+    private fun openResourceAssetList(player: Player, parent: SynthworksMenuHolder, kind: vn.extractionfantasy.synthworks.resource.ResourcePackManager.Asset.Kind, page: Int = 0) {
+        val assets = plugin.resourcePackManager.assets().filter { it.kind == kind }
+        val pages = maxOf(1, (assets.size + 44) / 45)
+        val current = page.coerceIn(0, pages - 1)
+        val picker = menu(SynthworksMenuHolder.Type.ITEM_MODEL_PICKER, 54, if (kind == vn.extractionfantasy.synthworks.resource.ResourcePackManager.Asset.Kind.TEXTURE) "&8Choose texture" else "&8Choose model")
+        picker.data["parent"] = parent
+        picker.data["stage"] = "assets"
+        picker.data["kind"] = kind
+        picker.data["page"] = current
+        assets.drop(current * 45).take(45).forEachIndexed { index, asset ->
+            val preview = plugin.resourcePackManager.previewItem(asset)
+            preview.itemMeta = preview.itemMeta.apply {
+                displayName(plugin.itemManager.legacy.deserialize("&e${asset.name}"))
+                lore(listOf(plugin.itemManager.legacy.deserialize("&7Click to use this ${kind.name.lowercase()}")))
+            }
+            picker.menu.setItem(index, preview)
+        }
+        picker.menu.setItem(45, button(Material.ARROW, "&ePrevious page"))
+        picker.menu.setItem(49, button(Material.RED_STAINED_GLASS_PANE, "&cBack"))
+        picker.menu.setItem(53, button(Material.ARROW, "&eNext page"))
+        player.openInventory(picker.menu)
+    }
+
+    private fun returnFromResourcePicker(player: Player, picker: SynthworksMenuHolder, selection: String? = null) {
+        val parent = picker.data["parent"] as? SynthworksMenuHolder ?: return openEditor(player)
+        val draft = itemDrafts[player.uniqueId]
+        if (selection != null && draft != null) draft.resourceModel = selection
+        parent.data["openingPicker"] = false
+        refreshItemEditor(player, parent)
+        player.openInventory(parent.menu)
+    }
+
     private fun refreshItemEditor(player: Player, holder: SynthworksMenuHolder) {
         val draft = itemDrafts[player.uniqueId] ?: return
         holder.menu.setItem(10, toggle(Material.OBSIDIAN, "Block placement", draft.blockPlacement))
@@ -173,7 +223,55 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         holder.menu.setItem(12, toggle(Material.GLOWSTONE_DUST, "Glint", draft.glint))
         holder.menu.setItem(14, toggle(Material.IRON_CHESTPLATE, "Unbreakable", draft.unbreakable))
         holder.menu.setItem(15, button(Material.ANVIL, "&eSet durability", "&7Current damage: ${draft.durability}"))
+        holder.menu.setItem(17, button(Material.ANVIL, "&eSet item weight", "&7${draft.weight} kg per item"))
+        refreshEquipmentButton(holder, draft)
+        holder.menu.setItem(5, button(Material.ITEM_FRAME, "&eSelect custom model", "&7${draft.resourceModel ?: "None"}", "&aClick to choose texture or model"))
         holder.menu.setItem(24, button(Material.HOPPER, "&eSet max stack size", "&7Current: ${draft.maxStackSize ?: "material default"}"))
+        val template = holder.menu.getItem(13)?.takeUnless { it.type.isAir || it.type == Material.YELLOW_STAINED_GLASS_PANE }
+        val selection = draft.resourceModel?.split(':', limit = 2)
+        if (template != null && selection?.size == 2) {
+            val previewPath = when (selection[0]) {
+                "texture" -> "preview/texture/${selection[1]}"
+                "model" -> "preview/model/${selection[1]}"
+                else -> null
+            }
+            if (previewPath != null) plugin.resourcePackManager.setItemModel(template, org.bukkit.NamespacedKey("synthworks", previewPath))
+            holder.menu.setItem(13, template)
+        }
+    }
+
+    private fun refreshEquipmentButton(holder: SynthworksMenuHolder, draft: ItemDraft) {
+        val template = holder.menu.getItem(13)?.takeUnless { it.type.isAir || it.type == Material.YELLOW_STAINED_GLASS_PANE }
+        val supportedType = equipmentType(template)
+        if (supportedType == null) {
+            holder.menu.setItem(4, null)
+            draft.equipmentModel = null
+        } else {
+            holder.menu.setItem(4, button(Material.IRON_CHESTPLATE, "&eSelect equipment texture", "&7${draft.equipmentModel ?: "None"}", "&aClick, then enter <name.png> $supportedType"))
+        }
+    }
+
+    private fun equipmentType(stack: ItemStack?): String? {
+        if (stack == null || stack.type.isAir) return null
+        val name = stack.type.name
+        if (name == "ELYTRA") return "elytra"
+        val byMaterial = when {
+            name.endsWith("_HELMET") || name == "TURTLE_HELMET" -> "helmet"
+            name.endsWith("_CHESTPLATE") -> "chestplate"
+            name.endsWith("_LEGGINGS") -> "leggings"
+            name.endsWith("_BOOTS") -> "boots"
+            else -> null
+        }
+        if (byMaterial != null) return byMaterial
+        val meta = stack.itemMeta
+        if (!meta.hasEquippable()) return null
+        return when (meta.equippable.slot) {
+            org.bukkit.inventory.EquipmentSlot.HEAD -> "helmet"
+            org.bukkit.inventory.EquipmentSlot.CHEST -> "chestplate"
+            org.bukkit.inventory.EquipmentSlot.LEGS -> "leggings"
+            org.bukkit.inventory.EquipmentSlot.FEET -> "boots"
+            else -> null
+        }
     }
 
     private fun openItemList(player: Player) {
@@ -234,7 +332,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             val item = plugin.itemManager.create(recipe.resultItemId) ?: ItemStack(Material.BARRIER)
             item.itemMeta = item.itemMeta.apply {
                 displayName(plugin.itemManager.legacy.deserialize("&e${recipe.id}"))
-                lore(listOf(plugin.itemManager.legacy.deserialize("&7Category: ${recipe.category}")))
+                lore(listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7Category: ${recipe.category}"))))
             }
             holder.menu.setItem(index, item)
         }
@@ -250,7 +348,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         holder.menu.setItem(11, button(Material.WRITABLE_BOOK, "&eEdit recipe"))
         val result = plugin.itemManager.create(recipe.resultItemId) ?: ItemStack(Material.BARRIER)
         result.itemMeta = result.itemMeta.apply {
-            lore(listOf(plugin.itemManager.legacy.deserialize("&7Click to give this item")))
+            lore(listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7Click to give this item"))))
         }
         holder.menu.setItem(13, result)
         holder.menu.setItem(15, button(Material.PAPER, "&bGive blueprint"))
@@ -291,7 +389,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         val preview = ingredient.clone()
         preview.itemMeta = preview.itemMeta.apply {
             lore((preview.itemMeta.lore() ?: emptyList()) +
-                listOf(plugin.itemManager.legacy.deserialize("&eRequired: ${ingredient.amount}")))
+                listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&eRequired: ${ingredient.amount}"))))
         }
         holder.menu.setItem(slot, preview)
     }
@@ -310,7 +408,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
 
     private fun menu(type: SynthworksMenuHolder.Type, size: Int, title: String): SynthworksMenuHolder {
         val holder = SynthworksMenuHolder(type)
-        holder.menu = Bukkit.createInventory(holder, size, plugin.itemManager.legacy.deserialize(title))
+        holder.menu = Bukkit.createInventory(holder, size, plugin.itemManager.legacy.deserialize(plugin.messages.translate(title)))
         val filler = button(Material.GRAY_STAINED_GLASS_PANE, " ")
         for (slot in 0 until size) holder.menu.setItem(slot, filler.clone())
         return holder
@@ -319,8 +417,8 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
     private fun button(material: Material, name: String, vararg lore: String): ItemStack {
         val item = ItemStack(material)
         item.itemMeta = item.itemMeta.apply {
-            displayName(plugin.itemManager.legacy.deserialize(name))
-            if (lore.isNotEmpty()) lore(lore.map(plugin.itemManager.legacy::deserialize))
+            displayName(plugin.itemManager.legacy.deserialize(plugin.messages.translate(name)))
+            if (lore.isNotEmpty()) lore(lore.map { plugin.itemManager.legacy.deserialize(plugin.messages.translate(it)) })
         }
         return item
     }
@@ -396,6 +494,28 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 if (category != null) openItemList(player, category)
             }
             SynthworksMenuHolder.Type.ITEM_EDITOR -> onItemEditorClick(player, holder, slot)
+            SynthworksMenuHolder.Type.ITEM_MODEL_PICKER -> {
+                if (holder.data["stage"] == "root") {
+                    when (slot) {
+                        10 -> openResourceAssetList(player, holder.data["parent"] as SynthworksMenuHolder, vn.extractionfantasy.synthworks.resource.ResourcePackManager.Asset.Kind.TEXTURE)
+                        13 -> openResourceAssetList(player, holder.data["parent"] as SynthworksMenuHolder, vn.extractionfantasy.synthworks.resource.ResourcePackManager.Asset.Kind.MODEL)
+                        16 -> returnFromResourcePicker(player, holder)
+                    }
+                } else {
+                    val parent = holder.data["parent"] as? SynthworksMenuHolder ?: return
+                    val kind = holder.data["kind"] as? vn.extractionfantasy.synthworks.resource.ResourcePackManager.Asset.Kind ?: return
+                    val currentPage = holder.data["page"] as? Int ?: 0
+                    when (slot) {
+                        49 -> openResourceModelMenu(player, parent)
+                        45 -> openResourceAssetList(player, parent, kind, currentPage - 1)
+                        53 -> openResourceAssetList(player, parent, kind, currentPage + 1)
+                        in 0..44 -> {
+                            val asset = plugin.resourcePackManager.assets().filter { it.kind == kind }.getOrNull(currentPage * 45 + slot)
+                            if (asset != null) returnFromResourcePicker(player, holder, asset.key)
+                        }
+                    }
+                }
+            }
             SynthworksMenuHolder.Type.ITEM_LIST -> if (slot == 49) openItemList(player) else {
                 val id = if (slot in 0..44) (holder.data["ids"] as? List<String>)?.getOrNull(slot) else null
                 if (id != null) openItemDetail(player, id)
@@ -404,7 +524,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 11 -> openItemEditor(player, holder.context)
                 13 -> holder.context?.let(plugin.itemManager::create)?.let { item ->
                     giveTo(player, item)
-                    player.sendMessage("§aYou received ${item.amount}x ${holder.context}.")
+                    plugin.messages.send(player, "§aYou received ${item.amount}x ${holder.context}.")
                 }
                 15 -> deleteItem(player, holder.context)
                 22 -> openItemList(player, holder.data["category"] as? String ?: "misc")
@@ -469,7 +589,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         if (prompts[player.uniqueId]?.holder === holder) return
         if (holder.type == SynthworksMenuHolder.Type.CRAFT) {
             returnIngredients(player, event.inventory)
-        } else if (holder.type == SynthworksMenuHolder.Type.ITEM_EDITOR && holder.context == null) {
+        } else if (holder.type == SynthworksMenuHolder.Type.ITEM_EDITOR && holder.context == null && holder.data["openingPicker"] != true) {
             returnEditorItem(player, event.inventory)
         } else if (holder.type == SynthworksMenuHolder.Type.RECIPE_EDITOR && holder.data["openingPicker"] != true) {
             returnRecipeIngredients(player, event.inventory)
@@ -478,7 +598,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             parent.data["openingPicker"] = false
             returnRecipeIngredients(player, parent.menu)
         }
-        if (holder.type == SynthworksMenuHolder.Type.ITEM_EDITOR) itemDrafts.remove(player.uniqueId)
+        if (holder.type == SynthworksMenuHolder.Type.ITEM_EDITOR && holder.data["openingPicker"] != true) itemDrafts.remove(player.uniqueId)
     }
 
     @EventHandler
@@ -494,7 +614,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         val input = event.message.trim()
         if (input.equals("cancel", ignoreCase = true)) {
             Bukkit.getScheduler().runTask(plugin, Runnable {
-                event.player.sendMessage("§eEditor prompt cancelled.")
+                plugin.messages.send(event.player, "§eEditor prompt cancelled.")
                 if (event.player.isOnline) event.player.openInventory(prompt.holder.menu)
             })
             return
@@ -505,7 +625,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                     val parts = input.split(Regex("\\s+")).filter { it.isNotBlank() }
                     val validParts = parts.size == 2 && parts.all { it.matches(Regex("[a-zA-Z0-9_-]+")) }
                     if (!validParts) {
-                        event.player.sendMessage("§cUse exactly two parts: folder item_id (letters, numbers, _ and - only).")
+                        plugin.messages.send(event.player, "§cUse exactly two parts: folder item_id (letters, numbers, _ and - only).")
                         event.player.openInventory(prompt.holder.menu)
                     } else {
                         saveItem(event.player, prompt.holder, "${parts[0]}_${parts[1]}")
@@ -515,16 +635,46 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 "item-lore" -> updateTemplate(event.player, prompt.holder, input, true)
                 "item-durability" -> updateItemNumber(event.player, prompt.holder, input, false)
                 "item-max-stack" -> updateItemNumber(event.player, prompt.holder, input, true)
+                "item-weight" -> updateItemWeight(event.player, prompt.holder, input)
                 "item-attributes" -> updateAttributes(event.player, prompt.holder, input)
+                "item-equipment-model" -> updateEquipmentModel(event.player, prompt.holder, input)
                 "recipe-id" -> saveRecipe(event.player, prompt.holder, input)
                 "recipe-category" -> updateRecipeCategory(event.player, prompt.holder, input)
+            }
+            // Prompt handlers that navigate on success open their destination menu themselves.
+            // For simple edits and validation errors, restore the editor that opened the prompt.
+            if (event.player.isOnline && event.player.openInventory.topInventory.holder !is SynthworksMenuHolder) {
+                event.player.openInventory(prompt.holder.menu)
             }
         })
     }
 
+    private fun updateEquipmentModel(player: Player, holder: SynthworksMenuHolder, input: String) {
+        val parts = input.split(Regex("\\s+")).filter(String::isNotBlank)
+        if (parts.size != 2 || !parts[0].matches(Regex("[A-Za-z0-9_-]+\\.png", RegexOption.IGNORE_CASE))) {
+            plugin.messages.send(player, "§cUse: <name.png> <elytra|helmet|chestplate|leggings|boots>.")
+            return
+        }
+        val draft = itemDrafts[player.uniqueId] ?: return
+        val template = holder.menu.getItem(13)
+        val expected = equipmentType(template)
+        val type = parts[1].lowercase()
+        if (type !in setOf("elytra", "helmet", "chestplate", "leggings", "boots") || type != expected) {
+            plugin.messages.send(player, "§cThis item can only use the '$expected' equipment type.")
+            return
+        }
+        if (plugin.resourcePackManager.findTexture(parts[0]) == null) {
+            plugin.messages.send(player, "§cTexture not found or filename is ambiguous. Add one PNG with that filename under resource/equipments.")
+            return
+        }
+        draft.equipmentModel = "$type:${parts[0].lowercase()}"
+        refreshItemEditor(player, holder)
+        plugin.messages.send(player, "§aEquipment texture selected.")
+    }
+
     private fun selectRecipe(player: Player, recipe: SynthworksRecipe) {
         if (recipe.requiresBlueprint && !plugin.blueprintManager.isUnlocked(player, recipe.id)) {
-            player.sendMessage("§cYou need the blueprint for this recipe.")
+            plugin.messages.send(player, "§cYou need the blueprint for this recipe.")
             return
         }
         openCraft(player, recipe, fromBlueprintStorage = false)
@@ -565,18 +715,18 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
     private fun confirmCraft(player: Player, holder: SynthworksMenuHolder) {
         val recipe = holder.context?.let(plugin.recipeManager::recipe)
         if (recipe == null) {
-            player.sendMessage("§cThis recipe no longer exists.")
+            plugin.messages.send(player, "§cThis recipe no longer exists.")
             player.closeInventory()
             return
         }
         if (recipe.requiresBlueprint && !plugin.blueprintManager.isUnlocked(player, recipe.id)) {
-            player.sendMessage("§cYou need the blueprint for this recipe.")
+            plugin.messages.send(player, "§cYou need the blueprint for this recipe.")
             player.closeInventory()
             return
         }
         val output = plugin.itemManager.create(recipe.resultItemId)
         if (output == null) {
-            player.sendMessage("§cThe recipe output item is unavailable.")
+            plugin.messages.send(player, "§cThe recipe output item is unavailable.")
             return
         }
         val inventory = holder.menu
@@ -586,7 +736,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             supplied != null && supplied.isSimilar(required) && supplied.amount >= required.amount
         }
         if (!matches) {
-            player.sendMessage("§cIngredients do not match or are insufficient; all submitted items were returned.")
+            plugin.messages.send(player, "§cIngredients do not match or are insufficient; all submitted items were returned.")
             returnIngredients(player, inventory)
             player.closeInventory()
             return
@@ -596,7 +746,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             plugin.blueprintManager.recordManualCraft(player, recipe)
         } catch (exception: IOException) {
             plugin.logger.severe("Could not save manual craft progress for ${player.uniqueId}: ${exception.message}")
-            player.sendMessage("§cCould not save recipe progress. The craft was not completed.")
+            plugin.messages.send(player, "§cCould not save recipe progress. The craft was not completed.")
             return
         }
         recipe.ingredients.forEachIndexed { index, ingredient ->
@@ -605,27 +755,27 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             if (supplied.amount <= 0) inventory.setItem(inputSlots[index], null)
         }
         giveTo(player, output)
-        player.sendMessage("§aSynthworks crafting complete: ${recipe.id}")
+        plugin.messages.send(player, "§aSynthworks crafting complete: ${recipe.id}")
         player.closeInventory()
     }
 
     private fun quickCraft(player: Player, holder: SynthworksMenuHolder) {
         val recipe = holder.context?.let(plugin.recipeManager::recipe)
         if (recipe == null) {
-            player.sendMessage("§cThis recipe no longer exists.")
+            plugin.messages.send(player, "§cThis recipe no longer exists.")
             return
         }
         if (recipe.requiresBlueprint && !plugin.blueprintManager.isUnlocked(player, recipe.id)) {
-            player.sendMessage("§cYou need the blueprint for this recipe.")
+            plugin.messages.send(player, "§cYou need the blueprint for this recipe.")
             return
         }
         if (!plugin.blueprintManager.canQuickCraft(player, recipe)) {
-            player.sendMessage("§eCraft this recipe manually once after unlocking its blueprint to enable Quick Craft.")
+            plugin.messages.send(player, "§eCraft this recipe manually once after unlocking its blueprint to enable Quick Craft.")
             return
         }
         val output = plugin.itemManager.create(recipe.resultItemId)
         if (output == null) {
-            player.sendMessage("§cThe recipe output item is unavailable.")
+            plugin.messages.send(player, "§cThe recipe output item is unavailable.")
             return
         }
 
@@ -643,7 +793,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             storage.filterNotNull().filter { it.isSimilar(required) }.sumOf { it.amount } < amount
         }
         if (insufficient != null) {
-            player.sendMessage("§cNot enough ${insufficient.first.type.name.lowercase().replace('_', ' ')} in your inventory.")
+            plugin.messages.send(player, "§cNot enough ${insufficient.first.type.name.lowercase().replace('_', ' ')} in your inventory.")
             return
         }
 
@@ -660,7 +810,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             }
         }
         giveTo(player, output)
-        player.sendMessage("§aQuick crafted: ${recipeDisplayName(recipe)}")
+        plugin.messages.send(player, "§aQuick crafted: ${recipeDisplayName(recipe)}")
     }
 
     private fun returnIngredients(player: Player, inventory: org.bukkit.inventory.Inventory) {
@@ -735,6 +885,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 setCursor(event, current)
             }
         }
+        refreshItemEditor(event.whoClicked as Player, holder)
     }
 
     private fun handleRecipeEditorIngredientClick(event: InventoryClickEvent, holder: SynthworksMenuHolder, slot: Int) {
@@ -797,19 +948,22 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
     private fun onItemEditorClick(player: Player, holder: SynthworksMenuHolder, slot: Int) {
         val draft = itemDrafts[player.uniqueId] ?: return
         when (slot) {
+            4 -> ask(player, holder, "item-equipment-model", "Enter texture filename and equipment type (example: crusaderwing.png elytra):")
+            5 -> openResourceModelMenu(player, holder)
             10 -> { draft.blockPlacement = !draft.blockPlacement; refreshItemEditor(player, holder) }
             11 -> { draft.vanillaCrafting = !draft.vanillaCrafting; refreshItemEditor(player, holder) }
             12 -> { draft.glint = !draft.glint; refreshItemEditor(player, holder) }
             14 -> { draft.unbreakable = !draft.unbreakable; refreshItemEditor(player, holder) }
             15 -> ask(player, holder, "item-durability", "Enter durability damage as a non-negative number:")
             16 -> ask(player, holder, "item-attributes", "Enter attributes as ATTRIBUTE:amount:operation,... or - to clear:")
+            17 -> ask(player, holder, "item-weight", "Enter item weight in kg (0 to clear):")
             20 -> ask(player, holder, "item-name", "Enter the item name in chat (use & color codes):")
             22 -> ask(player, holder, "item-lore", "Enter lore lines separated by | (or - for no lore):")
             24 -> ask(player, holder, "item-max-stack", "Enter max stack size (1-99), or 0 for material default:")
             18 -> openEditor(player)
             26 -> {
                 if (holder.menu.getItem(13)?.type?.isAir != false || holder.menu.getItem(13)?.type == Material.YELLOW_STAINED_GLASS_PANE) {
-                    player.sendMessage("§cPlace an item template in the center slot first.")
+                    plugin.messages.send(player, "§cPlace an item template in the center slot first.")
                     return
                 }
                 if (draft.id == null) ask(player, holder, "item-id", "Nhập ID theo mẫu: folder item_id (ví dụ: dtier copper_wire)")
@@ -834,12 +988,25 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         val number = value.toIntOrNull()
         val draft = itemDrafts[player.uniqueId] ?: return
         if (number == null || (maxStack && number !in 0..99) || (!maxStack && number < 0)) {
-            player.sendMessage("§cInvalid number.")
+            plugin.messages.send(player, "§cInvalid number.")
             return
         }
         if (maxStack) draft.maxStackSize = number.takeIf { it > 0 }
         else draft.durability = number
         refreshItemEditor(player, holder)
+    }
+
+    private fun updateItemWeight(player: Player, holder: SynthworksMenuHolder, value: String) {
+        val weight = value.toDoubleOrNull()
+        val draft = itemDrafts[player.uniqueId] ?: return
+        if (weight == null || !weight.isFinite() || weight < 0.0) {
+            plugin.messages.send(player, "§cWeight must be a non-negative number of kilograms.")
+            player.openInventory(holder.menu)
+            return
+        }
+        draft.weight = weight
+        refreshItemEditor(player, holder)
+        plugin.messages.send(player, "§aItem weight set to ${"%.2f".format(java.util.Locale.US, weight)} kg.")
     }
 
     private fun updateAttributes(player: Player, holder: SynthworksMenuHolder, value: String) {
@@ -858,23 +1025,24 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 }
             }
             if (invalid != null) {
-                player.sendMessage("§cInvalid attribute entry: $invalid")
+                plugin.messages.send(player, "§cInvalid attribute entry: $invalid")
                 return
             }
             draft.attributes = parsed
         }
-        player.sendMessage("§aUpdated ${draft.attributes.size} attribute(s).")
+        plugin.messages.send(player, "§aUpdated ${draft.attributes.size} attribute(s).")
     }
 
     private fun saveItem(player: Player, holder: SynthworksMenuHolder, id: String) {
         val draft = itemDrafts[player.uniqueId] ?: return
         val template = holder.menu.getItem(13)?.takeUnless { it.type.isAir || it.type == Material.YELLOW_STAINED_GLASS_PANE }
         if (template == null) {
-            player.sendMessage("§cPlace an item template in the center slot first.")
+            plugin.messages.send(player, "§cPlace an item template in the center slot first.")
             return
         }
         try {
             val meta = template.itemMeta
+            if (draft.resourceModel != null) meta.setItemModel(null)
             meta.isUnbreakable = draft.unbreakable
             if (draft.glint && !meta.hasEnchants()) {
                 meta.addEnchant(org.bukkit.enchantments.Enchantment.UNBREAKING, 1, true)
@@ -891,13 +1059,17 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
                 draft.unbreakable,
                 draft.durability,
                 draft.maxStackSize,
-                draft.attributes
+                draft.attributes,
+                draft.weight,
+                draft.resourceModel,
+                draft.equipmentModel
             )
+            plugin.resourcePackManager.rebuildAndSend()
             itemDrafts.remove(player.uniqueId)
-            player.sendMessage("§aSaved custom item '$id'.")
+            plugin.messages.send(player, "§aSaved custom item '$id'.")
             openItemList(player)
         } catch (exception: Exception) {
-            player.sendMessage("§cCould not save item: ${exception.message}")
+            plugin.messages.send(player, "§cCould not save item: ${exception.message}")
         }
     }
 
@@ -913,12 +1085,12 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
             craftConfirmSlot -> {
                 val result = plugin.itemManager.itemId(holder.menu.getItem(13))
                 if (result == null) {
-                    player.sendMessage("§cThe output slot must contain a Synthworks custom item.")
+                    plugin.messages.send(player, "§cThe output slot must contain a Synthworks custom item.")
                     return
                 }
                 val ingredients = recipeEditorSlots.mapNotNull { holder.menu.getItem(it)?.clone() }
                 if (ingredients.isEmpty()) {
-                    player.sendMessage("§cAdd at least one ingredient.")
+                    plugin.messages.send(player, "§cAdd at least one ingredient.")
                     return
                 }
                 if (holder.context == null) ask(player, holder, "recipe-id", "Enter recipe ID as: folder recipe_name (example: ctier tactical_vest)")
@@ -934,7 +1106,7 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         val category: String
         if (holder.context == null) {
             if (parsed.size != 2 || parsed.any { !it.matches(Regex("[a-zA-Z0-9_-]+")) }) {
-                player.sendMessage("§cUse exactly two parts: folder recipe_name.")
+                plugin.messages.send(player, "§cUse exactly two parts: folder recipe_name.")
                 player.openInventory(holder.menu)
                 return
             }
@@ -946,35 +1118,35 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         }
         val result = plugin.itemManager.itemId(holder.menu.getItem(13))
         if (!id.matches(Regex("[a-z0-9_-]+")) || result == null) {
-            player.sendMessage("§cInvalid recipe ID or missing custom output item.")
+            plugin.messages.send(player, "§cInvalid recipe ID or missing custom output item.")
             return
         }
         val ingredients = recipeEditorSlots.mapNotNull { holder.menu.getItem(it)?.takeUnless { item -> item.type.isAir }?.clone() }
         if (ingredients.isEmpty()) {
-            player.sendMessage("§cAdd at least one ingredient.")
+            plugin.messages.send(player, "§cAdd at least one ingredient.")
             return
         }
         try {
             plugin.recipeManager.save(
                 SynthworksRecipe(id, category, result, ingredients, holder.data["requiresBlueprint"] as Boolean)
             )
-            player.sendMessage("§aSaved recipe '$id'.")
+            plugin.messages.send(player, "§aSaved recipe '$id'.")
             openRecipeListAdmin(player, category)
         } catch (exception: IOException) {
-            player.sendMessage("§cCould not save recipe: ${exception.message}")
+            plugin.messages.send(player, "§cCould not save recipe: ${exception.message}")
         }
     }
 
     private fun updateRecipeCategory(player: Player, holder: SynthworksMenuHolder, value: String) {
         val category = value.lowercase()
         if (!category.matches(Regex("[a-z0-9_-]+"))) {
-            player.sendMessage("§cCategory can contain only letters, numbers, underscores, and hyphens.")
+            plugin.messages.send(player, "§cCategory can contain only letters, numbers, underscores, and hyphens.")
             player.openInventory(holder.menu)
             return
         }
         holder.data["category"] = category
         holder.menu.setItem(51, button(Material.CHEST, "&eCategory: $category", "&7Click to change"))
-        player.sendMessage("§aRecipe category set to '$category'.")
+        plugin.messages.send(player, "§aRecipe category set to '$category'.")
         player.openInventory(holder.menu)
     }
 
@@ -994,8 +1166,8 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
     private fun ask(player: Player, holder: SynthworksMenuHolder, action: String, message: String) {
         prompts[player.uniqueId] = Prompt(holder, action)
         player.closeInventory()
-        player.sendMessage("§e$message")
-        player.sendMessage("§7Inventory đã đóng. Hãy nhập câu trả lời trong chat; gõ cancel để hủy.")
+        plugin.messages.send(player, "&e$message")
+        plugin.messages.send(player, plugin.messages.text("prompt.cancel-help"))
     }
 
     private fun giveTo(player: Player, stack: ItemStack) {
@@ -1010,10 +1182,10 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         if (id == null) return
         try {
             plugin.itemManager.delete(id)
-            player.sendMessage("§aDeleted item '$id'.")
+            plugin.messages.send(player, "§aDeleted item '$id'.")
             openItemList(player)
         } catch (exception: IOException) {
-            player.sendMessage("§cCould not delete item: ${exception.message}")
+            plugin.messages.send(player, "§cCould not delete item: ${exception.message}")
         }
     }
 
@@ -1022,10 +1194,10 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         val category = plugin.recipeManager.recipe(id)?.category
         try {
             plugin.recipeManager.delete(id)
-            player.sendMessage("§aDeleted recipe '$id'.")
+            plugin.messages.send(player, "§aDeleted recipe '$id'.")
             if (category != null) openRecipeListAdmin(player, category) else openRecipeCategories(player)
         } catch (exception: IOException) {
-            player.sendMessage("§cCould not delete recipe: ${exception.message}")
+            plugin.messages.send(player, "§cCould not delete recipe: ${exception.message}")
         }
     }
 
@@ -1045,7 +1217,10 @@ class SynthworksGui(private val plugin: SynthworksPlugin) : Listener {
         var unbreakable: Boolean,
         var durability: Int,
         var maxStackSize: Int?,
-        var attributes: MutableMap<String, AttributeDefinition>
+        var attributes: MutableMap<String, AttributeDefinition>,
+        var weight: Double,
+        var resourceModel: String?,
+        var equipmentModel: String?
     )
 
     private data class Prompt(val holder: SynthworksMenuHolder, val action: String)

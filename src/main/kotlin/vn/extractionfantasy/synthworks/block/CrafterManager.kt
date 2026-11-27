@@ -36,11 +36,11 @@ class CrafterManager(private val plugin: SynthworksPlugin) {
     fun createItem(): ItemStack {
         val item = ItemStack(Material.CRAFTER)
         val meta = item.itemMeta
-        meta.displayName(plugin.itemManager.legacy.deserialize("&dSynthworks Crafter"))
+        meta.displayName(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&dSynthworks Crafter")))
         meta.lore(
             listOf(
-                plugin.itemManager.legacy.deserialize("&7A Synthworks crafting station"),
-                plugin.itemManager.legacy.deserialize("&7Place it to bind this Crafter.")
+                plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7A Synthworks crafting station")),
+                plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7Place it to bind this Crafter."))
             )
         )
         plugin.config.getInt("settings.crafter.custom-model-data")

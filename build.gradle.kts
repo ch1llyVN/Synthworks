@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "vn.extractionfantasy"
-version = "1.0.0"
+version = "1.0.9"
 
 repositories {
     mavenCentral()

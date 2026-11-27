@@ -17,8 +17,8 @@ class BlueprintManager(private val plugin: SynthworksPlugin) {
         val stack = ItemStack(Material.KNOWLEDGE_BOOK)
         val meta = stack.itemMeta
         val itemName = plugin.itemManager.definition(recipe.resultItemId)?.name ?: recipe.resultItemId
-        meta.displayName(plugin.itemManager.legacy.deserialize("&bBlueprint: &f$itemName"))
-        meta.lore(listOf(plugin.itemManager.legacy.deserialize("&7Right-click to unlock this recipe.")))
+        meta.displayName(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&bBlueprint: &f$itemName")))
+        meta.lore(listOf(plugin.itemManager.legacy.deserialize(plugin.messages.translate("&7Right-click to unlock this recipe."))))
         plugin.config.getInt("settings.blueprint.custom-model-data").takeIf { it > 0 }?.let(meta::setCustomModelData)
         meta.persistentDataContainer.set(plugin.blueprintKey, PersistentDataType.STRING, recipe.id)
         stack.itemMeta = meta
@@ -66,6 +66,28 @@ class BlueprintManager(private val plugin: SynthworksPlugin) {
         data.save(file)
         unlockedByPlayer[player.uniqueId] = unlocked
         return true
+    }
+
+    @Throws(IOException::class)
+    fun setUnlocked(player: Player, recipeIds: Set<String>, enabled: Boolean): Int {
+        val file = playerFile(player.uniqueId)
+        if (!file.parentFile.exists() && !file.parentFile.mkdirs()) {
+            throw IOException("Could not create player data directory.")
+        }
+        val data = YamlConfiguration.loadConfiguration(file)
+        val unlocked = data.getStringList("blueprints").toMutableSet()
+        val manual = data.getStringList("manual-crafts").toMutableSet()
+        var changed = 0
+        for (recipeId in recipeIds) {
+            val didChange = if (enabled) unlocked.add(recipeId) else unlocked.remove(recipeId)
+            if (didChange) changed++
+            if (!enabled) manual.remove(recipeId)
+        }
+        data.set("blueprints", unlocked.toList())
+        data.set("manual-crafts", manual.toList())
+        data.save(file)
+        unlockedByPlayer[player.uniqueId] = unlocked
+        return changed
     }
 
     fun unlocked(player: Player): Set<String> = unlockedByPlayer.getOrPut(player.uniqueId) {

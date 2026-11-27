@@ -16,7 +16,10 @@ data class ItemDefinition(
     val vanillaCrafting: Boolean,
     val durability: Int,
     val attributes: Map<String, AttributeDefinition>,
-    val serializedStack: String?
+    val serializedStack: String?,
+    val weight: Double,
+    val resourceModel: String?,
+    val equipmentModel: String?
 )
 
 data class AttributeDefinition(

@@ -22,7 +22,28 @@ settings:
   items:
     block-placement-default: false
     vanilla-crafting-default: false
+  weight:
+    # Inventory weight at or below this value does not cause exhaustion penalties.
+    overload-threshold-kg: 100.0
+    # Movement speed and jump strength are each reduced by this percentage per kg above the threshold.
+    speed-and-jump-reduction-percent-per-kg: 1.0
+  looter:
+    # Default maximum occupied slots when creating a new looter profile.
+    max-populated-slots: 3
+    # Percentage points removed for each later occupied slot (first is 100%).
+    slot-chance-decrease: 5.0
+    particle-interval-ticks: 20
+    particle-color: "#FFFF00"
+    # Search time added for every 0.1 kg of item weight. Minecraft scheduling is tick based (50 ms resolution).
+    search-milliseconds-per-0.1kg: 10
   integrations:
     executable-items:
       enabled: true
       mode: "IMPORT_ONLY"
+
+resource-pack:
+  # Public address players use to download the generated pack. Open the configured TCP port.
+  server-ip: "127.0.0.1"
+  web-server-port: 5000
+  # REQUIRED forces acceptance; OPTIONAL lets players decline; NONE disables automatic sending.
+  enforcement: "REQUIRED"

@@ -140,7 +140,10 @@ class ItemManager(private val plugin: SynthworksPlugin) {
                 vanillaCrafting = section.getBoolean("vanilla-crafting", false),
                 durability = section.getInt("durability", 0).coerceAtLeast(0),
                 attributes = attributes,
-                serializedStack = serializedStack
+                serializedStack = serializedStack,
+                weight = section.getDouble("weight", 0.0).let { if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0 },
+                resourceModel = section.getString("resource-model"),
+                equipmentModel = section.getString("equipment-model")
             )
     }
 
@@ -160,6 +163,7 @@ class ItemManager(private val plugin: SynthworksPlugin) {
     }
 
     fun itemIds(): Set<String> = definitions.keys.toSet()
+    fun allDefinitions(): List<ItemDefinition> = definitions.values.toList()
 
     fun definition(id: String): ItemDefinition? = definitions[id.lowercase(Locale.ROOT)]
 
@@ -176,6 +180,11 @@ class ItemManager(private val plugin: SynthworksPlugin) {
             ItemStack(def.material)
         }
         val meta = stack.itemMeta
+        val oldLore = meta.lore()?.toMutableList() ?: mutableListOf()
+        if (meta.persistentDataContainer.has(plugin.weightLoreKey, PersistentDataType.BYTE)) {
+            if (oldLore.isNotEmpty()) oldLore.removeAt(oldLore.lastIndex)
+        }
+        meta.lore(oldLore.takeIf { it.isNotEmpty() })
 
         if (def.serializedStack == null) {
             meta.displayName(legacy.deserialize(def.name))
@@ -202,9 +211,20 @@ class ItemManager(private val plugin: SynthworksPlugin) {
             applyAttributes(def, meta)
         }
 
+        if (def.weight > 0.0) {
+            val lore = meta.lore()?.toMutableList() ?: mutableListOf()
+            lore.add(plugin.messages.component("weight.item-lore", mapOf("weight" to "%.2f".format(Locale.US, def.weight))))
+            meta.lore(lore)
+            meta.persistentDataContainer.set(plugin.weightLoreKey, PersistentDataType.BYTE, 1.toByte())
+        } else meta.persistentDataContainer.remove(plugin.weightLoreKey)
+
         meta.persistentDataContainer.set(plugin.itemIdKey, PersistentDataType.STRING, def.id)
         meta.persistentDataContainer.set(plugin.markerKey, PersistentDataType.BYTE, 1.toByte())
+        if (def.weight > 0.0) meta.persistentDataContainer.set(plugin.weightKey, PersistentDataType.DOUBLE, def.weight)
+        else meta.persistentDataContainer.remove(plugin.weightKey)
         stack.itemMeta = meta
+        if (plugin.hasResourcePackManager()) plugin.resourcePackManager.applySelectedModel(stack, def.id, def.resourceModel)
+        if (plugin.hasResourcePackManager()) plugin.resourcePackManager.applySelectedEquipment(stack, def.id, def.equipmentModel)
         stack.amount = (requestedAmount ?: def.amount).coerceIn(1, stack.maxStackSize)
         return stack
     }
@@ -270,7 +290,10 @@ class ItemManager(private val plugin: SynthworksPlugin) {
         unbreakable: Boolean,
         durability: Int,
         maxStackSize: Int?,
-        attributes: Map<String, AttributeDefinition>
+        attributes: Map<String, AttributeDefinition>,
+        weight: Double,
+        resourceModel: String? = null,
+        equipmentModel: String? = null
     ) {
         val cleanId = id.lowercase(Locale.ROOT)
         require(cleanId.matches(Regex("[a-z0-9_:-]+"))) { "IDs may contain only lowercase letters, digits, _, -, and :." }
@@ -297,6 +320,10 @@ class ItemManager(private val plugin: SynthworksPlugin) {
         yaml.set("attributes", attributes.mapValues { (_, definition) ->
             mapOf("amount" to definition.amount, "operation" to definition.operation)
         })
+        require(weight.isFinite() && weight >= 0.0) { "Item weight must be a non-negative number." }
+        yaml.set("weight", weight)
+        yaml.set("resource-model", resourceModel)
+        yaml.set("equipment-model", equipmentModel)
         if (maxStackSize != null) {
             try {
                 meta.setMaxStackSize(maxStackSize)

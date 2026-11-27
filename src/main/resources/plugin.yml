@@ -7,7 +7,7 @@ description: Synthworks custom items, blueprints, and crafting.
 commands:
   synthworks:
     description: Synthworks main command
-    usage: /synthworks <help|open|editor|give|reload|info>
+    usage: /synthworks <help|open|editor|give|blueprint|looter|resource|reload|info>
     aliases: [sw]
 permissions:
   synthworks.admin:

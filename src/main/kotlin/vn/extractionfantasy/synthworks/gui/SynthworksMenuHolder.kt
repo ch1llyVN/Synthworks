@@ -23,6 +23,7 @@ class SynthworksMenuHolder(
         ITEM_CATEGORIES,
         ITEM_LIST,
         ITEM_DETAIL,
+        ITEM_MODEL_PICKER,
         RECIPE_EDITOR,
         RECIPE_OUTPUT_PICKER,
         RECIPE_CATEGORIES,

@@ -22,7 +22,7 @@ class CustomItemListener(private val plugin: SynthworksPlugin, private val gui: 
             event.isCancelled = true
             val recipe = plugin.recipeManager.recipe(recipeId)
             if (recipe == null) {
-                player.sendMessage("§cThis blueprint refers to an unknown recipe.")
+                plugin.messages.send(player, "§cThis blueprint refers to an unknown recipe.")
             } else {
                 gui.openBlueprint(player, recipe, event.hand)
             }
@@ -33,7 +33,7 @@ class CustomItemListener(private val plugin: SynthworksPlugin, private val gui: 
         if (plugin.crafterManager.isCrafter(clicked.location)) {
             event.isCancelled = true
             if (plugin.hasUsePermission(player)) gui.openPlayerMenu(player)
-            else player.sendMessage("§cYou don't have permission to use Synthworks.")
+            plugin.messages.send(player, "§cYou don't have permission to use Synthworks.")
         }
     }
 
@@ -43,17 +43,17 @@ class CustomItemListener(private val plugin: SynthworksPlugin, private val gui: 
         if (plugin.crafterManager.isItem(item)) {
             try {
                 plugin.crafterManager.register(event.blockPlaced.location)
-                event.player.sendMessage("§dSynthworks Crafter placed.")
+                plugin.messages.send(event.player, "§dSynthworks Crafter placed.")
             } catch (exception: java.io.IOException) {
                 event.isCancelled = true
                 plugin.logger.severe("Could not register Synthworks Crafter: ${exception.message}")
-                event.player.sendMessage("§cCould not place Synthworks Crafter: ${exception.message}")
+                plugin.messages.send(event.player, "§cCould not place Synthworks Crafter: ${exception.message}")
             }
             return
         }
         if (plugin.itemManager.isSynthworksItem(item) && !plugin.itemManager.canPlace(item)) {
             event.isCancelled = true
-            event.player.sendMessage("§cYou cannot place this Synthworks item.")
+            plugin.messages.send(event.player, "§cYou cannot place this Synthworks item.")
         }
     }
 
@@ -67,7 +67,7 @@ class CustomItemListener(private val plugin: SynthworksPlugin, private val gui: 
         } catch (exception: java.io.IOException) {
             event.isCancelled = true
             plugin.logger.severe("Could not unregister Synthworks Crafter: ${exception.message}")
-            event.player.sendMessage("§cCould not break Synthworks Crafter: ${exception.message}")
+            plugin.messages.send(event.player, "§cCould not break Synthworks Crafter: ${exception.message}")
         }
     }
 

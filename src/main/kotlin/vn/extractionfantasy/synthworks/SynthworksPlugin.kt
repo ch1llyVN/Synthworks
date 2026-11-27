@@ -7,8 +7,13 @@ import vn.extractionfantasy.synthworks.blueprint.BlueprintManager
 import vn.extractionfantasy.synthworks.command.SynthworksCommand
 import vn.extractionfantasy.synthworks.gui.SynthworksGui
 import vn.extractionfantasy.synthworks.item.ItemManager
+import vn.extractionfantasy.synthworks.messages.MessageManager
+import vn.extractionfantasy.synthworks.looter.LooterGui
+import vn.extractionfantasy.synthworks.looter.LooterManager
 import vn.extractionfantasy.synthworks.listener.CustomItemListener
 import vn.extractionfantasy.synthworks.recipe.RecipeManager
+import vn.extractionfantasy.synthworks.weight.WeightManager
+import vn.extractionfantasy.synthworks.resource.ResourcePackManager
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -31,6 +36,14 @@ class SynthworksPlugin : JavaPlugin() {
         private set
     lateinit var legacyCrafterItemKey: NamespacedKey
         private set
+    lateinit var weightKey: NamespacedKey
+        private set
+    lateinit var weightLoreKey: NamespacedKey
+        private set
+    lateinit var looterItemKey: NamespacedKey
+        private set
+    lateinit var looterDisplayKey: NamespacedKey
+        private set
 
     lateinit var itemManager: ItemManager
         private set
@@ -39,6 +52,14 @@ class SynthworksPlugin : JavaPlugin() {
     lateinit var blueprintManager: BlueprintManager
         private set
     lateinit var crafterManager: CrafterManager
+        private set
+    lateinit var weightManager: WeightManager
+        private set
+    lateinit var messages: MessageManager
+        private set
+    lateinit var looterManager: LooterManager
+        private set
+    lateinit var resourcePackManager: ResourcePackManager
         private set
 
     override fun onEnable() {
@@ -51,6 +72,8 @@ class SynthworksPlugin : JavaPlugin() {
         }
         saveDefaultConfig()
         migrateLegacyConfig()
+        messages = MessageManager(this)
+        messages.load()
         if (!dataFolder.resolve("custom_items.yml").exists() && !dataFolder.resolve("custom_items").exists()) {
             saveResourceIfMissing("custom_items/refined/refined_steel.yml")
             saveResourceIfMissing("custom_items/ctier/ctier_tactical_vest.yml")
@@ -64,19 +87,33 @@ class SynthworksPlugin : JavaPlugin() {
         legacyBlueprintKey = NamespacedKey("synthesis", "blueprint_recipe")
         crafterItemKey = NamespacedKey(this, "crafter_item")
         legacyCrafterItemKey = NamespacedKey("synthesis", "synthesizer_item")
+        weightKey = NamespacedKey(this, "weight_kg")
+        weightLoreKey = NamespacedKey(this, "weight_lore")
+        looterItemKey = NamespacedKey(this, "looter_profile")
+        looterDisplayKey = NamespacedKey(this, "looter_timer_display")
 
         itemManager = ItemManager(this)
         itemManager.reload()
+        resourcePackManager = ResourcePackManager(this)
+        resourcePackManager.start()
         recipeManager = RecipeManager(this)
         recipeManager.reload()
         blueprintManager = BlueprintManager(this)
         crafterManager = CrafterManager(this)
         crafterManager.load()
         crafterManager.startParticles()
+        weightManager = WeightManager(this)
+        weightManager.start()
+        looterManager = LooterManager(this)
+        looterManager.load()
+        looterManager.startParticles()
 
         val gui = SynthworksGui(this)
         server.pluginManager.registerEvents(gui, this)
         server.pluginManager.registerEvents(CustomItemListener(this, gui), this)
+        server.pluginManager.registerEvents(weightManager, this)
+        server.pluginManager.registerEvents(LooterGui, this)
+        server.pluginManager.registerEvents(resourcePackManager, this)
 
         val command = getCommand("synthworks")
         if (command == null) {
@@ -92,8 +129,16 @@ class SynthworksPlugin : JavaPlugin() {
         logger.info("Synthworks v${pluginMeta.version} enabled. Loaded ${itemManager.itemIds().size} custom items.")
     }
 
+    override fun onDisable() {
+        if (::weightManager.isInitialized) weightManager.stop()
+        if (::looterManager.isInitialized) looterManager.stop()
+        if (::resourcePackManager.isInitialized) resourcePackManager.stop()
+    }
+
     fun hasAdminPermission(sender: org.bukkit.command.CommandSender): Boolean =
         sender.hasPermission("synthworks.admin") || sender.hasPermission("synthesis.admin")
+
+    fun hasResourcePackManager(): Boolean = ::resourcePackManager.isInitialized
 
     fun hasUsePermission(player: org.bukkit.entity.Player): Boolean =
         player.hasPermission("synthworks.use") || player.hasPermission("synthesis.use")
@@ -163,7 +208,10 @@ class SynthworksPlugin : JavaPlugin() {
 
     fun reloadSynthworks() {
         reloadConfig()
+        messages.load()
         itemManager.reload()
         recipeManager.reload()
+        if (::looterManager.isInitialized) looterManager.load()
+        if (::resourcePackManager.isInitialized) resourcePackManager.rebuildAndSend()
     }
 }
